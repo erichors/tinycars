@@ -1,4 +1,4 @@
-"""TinyCars SNMP lab: one site per container, nine devices per site."""
+"""TinyCars SNMP lab: one simulated device per container when selected."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 COMMUNITY = os.getenv("SNMP_COMMUNITY", "tinycars")
 BASE_PORT = int(os.getenv("SNMP_BASE_PORT", "1161"))
 SITE = os.getenv("SNMP_SITE", "boston").lower()
+DEVICE = os.getenv("SNMP_DEVICE", "").lower()
 FAULTS_ENABLED = os.getenv("SNMP_FAULTS_ENABLED", "false").lower() in ("1", "true", "yes")
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 
@@ -219,7 +220,14 @@ class HealthHandler(BaseHTTPRequestHandler):
 def main() -> int:
     import redis
 
-    devices = devices_for_site(SITE)
+    site_devices = devices_for_site(SITE)
+    if DEVICE:
+        selected = [(index, device) for index, device in enumerate(site_devices) if device[0] == f"{SITE}-{DEVICE}"]
+        if not selected:
+            raise ValueError(f"Unknown SNMP_DEVICE: {DEVICE}")
+    else:
+        selected = list(enumerate(site_devices))
+    devices = [device for _, device in selected]
     root = Path(tempfile.mkdtemp(prefix="tinycars-snmp-"))
     stopping = False
     client = redis.Redis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=1, socket_timeout=1)
@@ -242,7 +250,7 @@ def main() -> int:
         "--logging-method=stderr",
     ]
 
-    for offset, device in enumerate(devices):
+    for offset, device in selected:
         data_dir = root / device[0]
         port = BASE_PORT + offset
         command.extend(

@@ -61,8 +61,6 @@ redis:
 networkSimulator:
   enabled: false
   sites: [boston, chicago, london]
-  nodePortAccess:
-    enabled: false       # private VPC access for a host-based SNMP ActiveGate
   image: tinycars-network-sim
   tag: ""                  # empty = image.tag
   community: tinycars
@@ -70,10 +68,10 @@ networkSimulator:
   faultsEnabled: false      # fallback when Redis is unavailable; admin panel controls faults when connected
   resources:
     requests:
-      cpu: 50m
-      memory: 256Mi
+      cpu: 10m
+      memory: 96Mi
     limits:
-      memory: 512Mi
+      memory: 192Mi
 
 # Polls the private SNMP services and sends device/interface metrics to OTLP.
 networkPoller:

@@ -1,7 +1,7 @@
 # TinyCars SNMP network lab
 
 TinyCars can deploy 27 private SNMPv2 devices with the application. Each site
-has its own simulator pod and nine device services:
+has nine device pods and nine device services:
 
 | Site | Devices |
 | --- | --- |
@@ -9,11 +9,16 @@ has its own simulator pod and nine device services:
 | Chicago | `chicago-router-01`, `chicago-switch-01`, `chicago-ap-01`, `chicago-firewall-01`, `chicago-server-01`, `chicago-pos-01`, `chicago-pos-02`, `chicago-handheld-01`, `chicago-handheld-02` |
 | London | `london-router-01`, `london-switch-01`, `london-ap-01`, `london-firewall-01`, `london-server-01`, `london-pos-01`, `london-pos-02`, `london-handheld-01`, `london-handheld-02` |
 
-One low-overhead pod runs the nine responders for each site. Each device has its own
-ClusterIP service on UDP/161, stable chassis/interface MAC addresses, system
+Each simulated device has its own pod IP, so Dynatrace can identify it as a
+separate classic network entity. Each device also has a ClusterIP service on
+UDP/161, stable chassis/interface MAC addresses, system
 identity, location, interface state, and changing traffic counters. The
 services are intentionally private; do not expose the default SNMPv2 community
 to the internet.
+
+The EKS demo uses three `c6a.large` workers to leave room for 27 device pods
+and the application pods. The third worker and host-based ActiveGate add AWS
+compute cost while running.
 
 The server, POS terminals, and handhelds are simulated SNMP endpoints, not
 separate application containers or real payment devices.
@@ -27,8 +32,8 @@ separate application containers or real payment devices.
 | London | Flagship store; lighter traffic | `london-ap-01` operations Wi-Fi and `london-handheld-02` report rising wireless errors and discards. |
 
 The admin panel's **Network** problem-pattern group controls these issues live.
-Toggle a site's pattern and choose level 1–5; the corresponding SNMP simulator
-reloads its records within a few seconds. Turning it off restores the healthy
+Toggle a site's pattern and choose level 1–5; that site's SNMP simulators
+reload their records within a few seconds. Turning it off restores the healthy
 baseline. The 24-hour random-problems schedule includes these patterns. State
 lives in Redis along with the application patterns. If Redis is unavailable,
 `networkSimulator.faultsEnabled` supplies the fallback baseline (default false).
@@ -137,28 +142,51 @@ linked to the native device chart dimensions.
 
 ### Native network device extension
 
-For native network-device entities and interface metrics, install the
-**Generic network device** extension
-(`com.dynatrace.extension.snmp-generic-device`) and create a remote SNMP
-monitoring configuration for the 27 service IPs. If you previously configured
-the nine original devices, refresh their target IPs after upgrading because
-Kubernetes may assign new ClusterIP addresses when services are recreated.
+The EKS lab uses one host-based Environment ActiveGate in the TinyCars VPC,
+created by `deploy/cloudformation/tinycars-snmp-activegate.yaml`. Its group is
+`tinycars-snmp`. The **Generic network device** extension
+(`com.dynatrace.extension.snmp-generic-device`, version 3.1.5) has three
+monitoring configurations: Boston, Chicago, and London. Each configuration
+polls nine private device pod IPs and includes the `Interfaces`
+and `Interfaces 64-bit` feature sets. The configurations tag their telemetry
+with `app=tinycars` and the site name. Small SNMP bulk requests are configured
+so the three-interface simulated devices respond reliably. The configuration
+IDs are:
+
+| Site | Configuration ID |
+| --- | --- |
+| Boston | `f9f6b62d-ce56-3212-8154-15130da7c5e1` |
+| Chicago | `5d6a90e5-c882-328f-94cb-c13cd4430129` |
+| London | `4c38ce5f-239c-3b5f-a567-58d6e27379da` |
+
+For a fresh ActiveGate stack, create a short-lived Dynatrace Classic token
+with `InstallerDownload`, store it in AWS Secrets Manager, and pass its ARN as
+`InstallerTokenSecretArn`. Revoke the token after installation. The current
+stack's bootstrap token has been revoked; replacing the instance requires a
+new installer token and secret.
+
+The extension creates native network device and interface metrics with
+`dt.smartscape.ext_network_device` and `dt.smartscape.ext_network_interface`
+dimensions. Each device has its own pod and IP; application telemetry continues
+through OpenTelemetry. A
+separate Kubernetes cluster per store is unnecessary for this lab.
+Direct Smartscape event publishing from the TinyCars poller is disabled in the
+EKS Helm release; the network extension now maintains those nodes.
+
+Pod IPs change when Kubernetes replaces pods. Run
+`python3 deploy/sync-snmp-extension.py` after any simulator rollout or restart;
+the script reads ready pod IPs and updates the three extension configurations.
+It requires `kubectl` access and a `dtctl` context with extension configuration
+read/write permission (default `oneahead-tj-write`, override with
+`DTCTL_CONTEXT`). Automate this reconciliation for unattended operation.
 
 The ActiveGate must have a network path to the SNMP services. A traditional
 host-based Environment ActiveGate supports SNMP extensions; the containerized
-ActiveGate installed by the Dynatrace Operator does not. For the EKS deployment,
-`networkSimulator.nodePortAccess.enabled=true` creates one NodePort service per
-site so a host-based ActiveGate in the same VPC can poll all 27 devices without
-making the SNMP community available on a public load balancer. The services use
-UDP ports `31610`–`31618` for Boston, `31620`–`31628` for Chicago, and
-`31630`–`31638` for London. In each range, the order is router, switch, AP,
-firewall, server, POS 1, POS 2, handheld 1, handheld 2. Target any EKS worker's
-private IP and the corresponding NodePort; use the matching port in each
-extension device entry. Limit the worker security group's inbound UDP access to
-the ActiveGate's security group. Node IPs may change when EKS replaces workers,
-so refresh the extension targets or put stable private routing in front of the
-workers when that happens. The SNMP auto-discovery extension can find devices
-but does not replace the Generic network device extension's metrics.
+ActiveGate installed by the Dynatrace Operator does not. The host-based
+ActiveGate in the same VPC polls each device pod's private IP on its assigned
+UDP port (`1161`–`1169`). Limit the worker security group's inbound UDP access
+to the ActiveGate's security group. The SNMP auto-discovery extension can find
+devices but does not replace the Generic network device extension's metrics.
 
 The admin toggle changes SNMP responses, but a Dynatrace problem requires a
 working SNMP poller plus an alert detector for interface status, error/discard

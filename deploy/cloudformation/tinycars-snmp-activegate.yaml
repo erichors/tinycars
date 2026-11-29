@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Dedicated host-based Dynatrace ActiveGate for TinyCars SNMP polling
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  WorkerSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  InstallerTokenSecretArn:
+    Type: String
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  ActiveGateSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: TinyCars SNMP ActiveGate outbound access
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: tinycars-snmp-activegate
+  WorkerSnmpIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref WorkerSecurityGroupId
+      IpProtocol: udp
+      FromPort: 1161
+      ToPort: 1169
+      SourceSecurityGroupId: !GetAtt ActiveGateSecurityGroup.GroupId
+      Description: TinyCars simulated SNMP device pods from dedicated ActiveGate
+  ActiveGateRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: ReadInstallerToken
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref InstallerTokenSecretArn
+  ActiveGateProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ActiveGateRole]
+  ActiveGate:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t3.medium
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds: [!Ref ActiveGateSecurityGroup]
+      IamInstanceProfile: !Ref ActiveGateProfile
+      MetadataOptions:
+        HttpTokens: required
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+            Encrypted: true
+      Tags:
+        - Key: Name
+          Value: tinycars-snmp-activegate
+        - Key: Project
+          Value: tinycars
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          exec > /var/log/tinycars-activegate-install.log 2>&1
+          export AWS_DEFAULT_REGION=${AWS::Region}
+          installer_token=$(aws secretsmanager get-secret-value --secret-id '${InstallerTokenSecretArn}' --query SecretString --output text)
+          curl --fail --silent --show-error --location --retry 5 \
+            -H "Authorization: Api-Token $installer_token" \
+            'https://tjl16204.live.dynatrace.com/api/v1/deployment/installer/gateway/unix/latest?arch=amd64' \
+            -o /tmp/dynatrace-activegate.sh
+          unset installer_token
+          bash /tmp/dynatrace-activegate.sh --set-group=tinycars-snmp
+          rm -f /tmp/dynatrace-activegate.sh
+Outputs:
+  InstanceId:
+    Value: !Ref ActiveGate
+  ActiveGateSecurityGroupId:
+    Value: !GetAtt ActiveGateSecurityGroup.GroupId
