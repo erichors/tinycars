@@ -109,14 +109,19 @@ def build_record(name: str, site: str, role: str, kind: str, device_id: int, fau
             add(oid, tag, initial)
 
     object_type = {"router": 1, "switch": 2, "wireless": 3, "firewall": 4, "server": 5, "pos": 6, "handheld": 7}[kind]
+    object_id = {
+        "router": "1.3.6.1.4.1.9",
+        "wireless": "1.3.6.1.4.1.29671",
+        "firewall": "1.3.6.1.4.1.25461",
+    }.get(kind, f"1.3.6.1.4.1.8072.9999.{object_type}")
     model = {
-        "router": "TinyRouter XR-1000",
+        "router": "Cisco IOS XE-style edge router",
         "switch": "TinySwitch XS-48",
-        "wireless": "TinyAP AX-6",
-        "firewall": "TinyFirewall FW-100",
-        "server": "TinyServer Store-1",
-        "pos": "TinyPOS Register-1",
-        "handheld": "TinyScanner HH-1",
+        "wireless": "Cisco Meraki MR-style access point",
+        "firewall": "Palo Alto Networks PAN-OS-style firewall",
+        "server": "Linux store server",
+        "pos": "Linux POS workstation",
+        "handheld": "Android handheld scanner",
     }[kind]
     interfaces = {
         "router": (("wan0", "TinyCars WAN uplink", 1000), ("lan0", "TinyCars site LAN", 1000), ("mgmt0", "Management", 100)),
@@ -133,7 +138,7 @@ def build_record(name: str, site: str, role: str, kind: str, device_id: int, fau
 
     # SNMPv2-MIB system group.
     add("1.3.6.1.2.1.1.1.0", "4", f"TinyCars {model} ({role})")
-    add("1.3.6.1.2.1.1.2.0", "6", f"1.3.6.1.4.1.8072.9999.{object_type}")
+    add("1.3.6.1.2.1.1.2.0", "6", object_id)
     add("1.3.6.1.2.1.1.3.0", "67:numeric", f"rate=100,initial={device_id * 100000},increasing=1")
     add("1.3.6.1.2.1.1.4.0", "4", "TinyCars Network Operations")
     add("1.3.6.1.2.1.1.5.0", "4", name)
@@ -144,6 +149,10 @@ def build_record(name: str, site: str, role: str, kind: str, device_id: int, fau
     add("1.3.6.1.2.1.2.1.0", "2", len(interfaces))
     level = (1 if faults_enabled else 0) if fault_level is None else fault_level
     for index, (if_name, alias, speed_mbps) in enumerate(interfaces, start=1):
+        display_name = {
+            "router": {"wan0": "GigabitEthernet0/0", "lan0": "GigabitEthernet0/1", "mgmt0": "MgmtEth0/0"},
+            "firewall": {"wan0": "ethernet1/1", "lan0": "ethernet1/2", "dmz0": "ethernet1/3"},
+        }.get(kind, {}).get(if_name, if_name)
         issue = ISSUES.get((site.lower(), suffix, if_name), {}).copy() if level else {}
         if level > 1 and site == "Boston" and suffix == "pos-02" and if_name == "wlan0":
             issue = {"in_errors": 2 * (level - 1), "out_errors": level - 1,
@@ -159,7 +168,7 @@ def build_record(name: str, site: str, role: str, kind: str, device_id: int, fau
         rate = issue.get("rate", (device_id + index) * 4096 * traffic_scale) if oper_status == 1 else 0
         prefix = "1.3.6.1.2.1.2.2.1"
         add(f"{prefix}.1.{index}", "2", index)
-        add(f"{prefix}.2.{index}", "4", if_name)
+        add(f"{prefix}.2.{index}", "4", display_name)
         add(f"{prefix}.3.{index}", "2", 6)
         add(f"{prefix}.4.{index}", "2", 1500)
         add(f"{prefix}.5.{index}", "66", min(speed_mbps * 1_000_000, 4_294_967_295))
@@ -179,7 +188,7 @@ def build_record(name: str, site: str, role: str, kind: str, device_id: int, fau
         add(f"{prefix}.22.{index}", "6", "0.0")
 
         xprefix = "1.3.6.1.2.1.31.1.1.1"
-        add(f"{xprefix}.1.{index}", "4", if_name)
+        add(f"{xprefix}.1.{index}", "4", display_name)
         add_counter(f"{xprefix}.6.{index}", "70", rate, seed)
         add_counter(f"{xprefix}.10.{index}", "70", rate * 2, seed * 2)
         add(f"{xprefix}.15.{index}", "66", speed_mbps)

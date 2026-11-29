@@ -20,6 +20,11 @@ spec:
         oneagent.dynatrace.com/inject: "false"
     spec:
       enableServiceLinks: false
+      volumes:
+        - name: network-entities
+          configMap:
+            name: tinycars-network-entity-map
+            optional: true
 {{- with .Values.nodeSelector }}
       nodeSelector:
 {{ toYaml . | indent 8 }}
@@ -28,6 +33,10 @@ spec:
         - name: poller
           image: "{{ .Values.image.registry }}{{ .Values.networkPoller.image }}:{{ .Values.networkPoller.tag | default .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          volumeMounts:
+            - name: network-entities
+              mountPath: /etc/tinycars/network-entities
+              readOnly: true
           ports:
             - name: inventory
               containerPort: 8090

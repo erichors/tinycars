@@ -9,6 +9,14 @@ has nine device pods and nine device services:
 | Chicago | `chicago-router-01`, `chicago-switch-01`, `chicago-ap-01`, `chicago-firewall-01`, `chicago-server-01`, `chicago-pos-01`, `chicago-pos-02`, `chicago-handheld-01`, `chicago-handheld-02` |
 | London | `london-router-01`, `london-switch-01`, `london-ap-01`, `london-firewall-01`, `london-server-01`, `london-pos-01`, `london-pos-02`, `london-handheld-01`, `london-handheld-02` |
 
+| Device role | SNMP profile |
+| --- | --- |
+| Router | Cisco IOS XE-style; GigabitEthernet interfaces |
+| Firewall | Palo Alto Networks PAN-OS-style; ethernet1/x interfaces |
+| Wireless AP | Cisco Meraki MR-style |
+| Handheld | Android scanner |
+| Server and POS | Linux |
+
 Each simulated device has its own pod IP, so Dynatrace can identify it as a
 separate classic network entity. Each device also has a ClusterIP service on
 UDP/161, stable chassis/interface MAC addresses, system
@@ -176,6 +184,12 @@ EKS Helm release; the network extension now maintains those nodes.
 Pod IPs change when Kubernetes replaces pods. Run
 `python3 deploy/sync-snmp-extension.py` after any simulator rollout or restart;
 the script reads ready pod IPs and updates the three extension configurations.
+It then waits for the network entities to appear and publishes their Classic
+IDs to a Kubernetes ConfigMap. The network poller uses that map to send CPU
+values to the native `com.dynatrace.extension.network_device.cpu_usage` metric,
+which powers the device CPU charts. The Generic network device extension does
+not collect the Host Resources CPU OID itself; the poller reads that OID and
+continues to export `tinycars.network.device.cpu.percent` for OTLP consumers.
 It requires `kubectl` access and a `dtctl` context with extension configuration
 read/write permission (default `oneahead-tj-write`, override with
 `DTCTL_CONTEXT`). Automate this reconciliation for unattended operation.

@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 
 EXTENSION = "com.dynatrace.extension.snmp-generic-device"
 CONTEXT = os.environ.get("DTCTL_CONTEXT", "oneahead-tj-write")
@@ -72,6 +73,30 @@ def main() -> None:
         finally:
             os.unlink(path)
         print(f"{site}: updated {changes} endpoints")
+
+    # Native CPU series need the Classic network entity ID as a metric dimension.
+    # A pod replacement changes its IP and therefore that ID. Wait for the
+    # extension's next poll before publishing the new map for network-poller.
+    query = ('smartscapeNodes "EXT_NETWORK_DEVICE" '
+             '| filter `primary_tags.app` == "tinycars" '
+             '| fields name, id_classic, `snmp.ip`')
+    mapping = {}
+    for attempt in range(36):
+        records = json.loads(output("dtctl", "query", query, "--context", CONTEXT, "--no-agent", "-o", "json"))["records"]
+        mapping = {row["name"]: {"ip": row["snmp.ip"], "classic_id": row["id_classic"]}
+                   for row in records if row.get("name") in expected and row.get("id_classic") and row.get("snmp.ip")}
+        if len(mapping) == len(expected) and all(mapping[name]["ip"] == addresses[name] for name in expected):
+            break
+        if attempt == 35:
+            raise SystemExit("Dynatrace has not reported all current device pod IPs; run this script again after the next SNMP poll")
+        time.sleep(10)
+
+    configmap = {"apiVersion": "v1", "kind": "ConfigMap",
+                 "metadata": {"name": "tinycars-network-entity-map", "namespace": "tinycars",
+                              "labels": {"app.kubernetes.io/part-of": "tinycars"}},
+                 "data": {"entities.json": json.dumps(mapping, sort_keys=True)}}
+    subprocess.run(("kubectl", "apply", "-f", "-"), input=json.dumps(configmap), text=True, check=True)
+    print(f"published {len(mapping)} Classic network entity IDs for CPU metrics")
 
 
 if __name__ == "__main__":

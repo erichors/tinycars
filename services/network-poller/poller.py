@@ -28,6 +28,15 @@ DEVICES = (
     ("handheld-01", "handheld", 1),
     ("handheld-02", "handheld", 1),
 )
+PROFILES = {
+    "router": ("Cisco", "IOS XE-style"),
+    "switch": ("TinyCars", "Network OS"),
+    "wireless-ap": ("Cisco Meraki", "MR-style"),
+    "firewall": ("Palo Alto Networks", "PAN-OS-style"),
+    "server": ("TinyCars", "Linux"),
+    "pos": ("TinyCars", "Linux"),
+    "handheld": ("TinyCars", "Android"),
+}
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
 SYS_DESCRIPTION = "1.3.6.1.2.1.1.1.0"
 SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
@@ -42,6 +51,7 @@ COUNTERS = ("in_errors", "out_errors", "in_discards", "out_discards", "in_octets
 METRIC_NAMES = {
     "device_up": "tinycars.network.device.up",
     "cpu": "tinycars.network.device.cpu.percent",
+    "native_cpu": "com.dynatrace.extension.network_device.cpu_usage",
     "interface_up": "tinycars.network.interface.up",
     "in_errors": "tinycars.network.interface.in_errors_per_second",
     "out_errors": "tinycars.network.interface.out_errors_per_second",
@@ -98,9 +108,11 @@ def parse_values(target: Target, values: list[str], address: str) -> tuple[dict,
     if len(mac_octets) != 6 or any(len(octet) != 2 or any(c not in "0123456789abcdefABCDEF" for c in octet) for octet in mac_octets):
         raise ValueError("invalid chassis MAC")
     chassis_mac = ":".join(octet.upper() for octet in mac_octets)
+    vendor, platform = PROFILES[target.kind]
     common = {"tinycars.app": "tinycars", "device.name": sys_name, "device.site": target.site,
               "device.type": target.kind, "device.address": address, "device.description": description,
-              "device.location": location, "device.contact": contact, "device.chassis_mac": chassis_mac}
+              "device.location": location, "device.contact": contact, "device.chassis_mac": chassis_mac,
+              "device.vendor": vendor, "device.platform": platform}
     device = {"attrs": common, "cpu": to_number(values[4])}
     interfaces = []
     for index in range(target.interfaces):
@@ -147,6 +159,14 @@ def serve_inventory(inventory: dict, lock: threading.Lock) -> None:
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("NETWORK_API_PORT", "8090"))), Handler).serve_forever()
 
 
+def network_entity_map() -> dict[str, dict[str, str]]:
+    path = Path(os.getenv("NETWORK_ENTITY_MAP_PATH", "/etc/tinycars/network-entities/entities.json"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def main() -> None:
     from opentelemetry import metrics
     from opentelemetry.metrics import Observation
@@ -178,7 +198,7 @@ def main() -> None:
         return callback
 
     for key, name in METRIC_NAMES.items():
-        unit = "1" if key.endswith("up") else "%" if key == "cpu" else "{event}/s" if "errors" in key or "discards" in key else "By/s"
+        unit = "1" if key.endswith("up") else "%" if key in ("cpu", "native_cpu") else "{event}/s" if "errors" in key or "discards" in key else "By/s"
         meter.create_observable_gauge(name, callbacks=[observe(key)], unit=unit)
 
     print(json.dumps({"event": "SNMP_POLLER_STARTED", "targets": len(TARGETS), "interval_seconds": interval}), flush=True)
@@ -187,13 +207,21 @@ def main() -> None:
         snapshots: dict[str, list[tuple[float, dict]]] = {key: [] for key in METRIC_NAMES}
         devices: list[dict] = []
         healthy = 0
+        entity_map = network_entity_map()
         for target in TARGETS:
             try:
                 device, interfaces = poll(target, community)
                 healthy += 1
                 snapshots["device_up"].append((1, device["attrs"]))
                 snapshots["cpu"].append((device["cpu"], device["attrs"]))
+                entity = entity_map.get(target.name, {})
+                if entity.get("ip") and entity.get("classic_id", "").startswith("CUSTOM_DEVICE-"):
+                    native_attrs = {**device["attrs"], "device.address": entity["ip"],
+                                    "dt.entity.network:device": entity["classic_id"]}
+                    snapshots["native_cpu"].append((device["cpu"], native_attrs))
                 row = {"name": target.name, "site": target.site, "type": target.kind,
+                       "vendor": device["attrs"]["device.vendor"],
+                       "platform": device["attrs"]["device.platform"],
                        "address": device["attrs"]["device.address"],
                        "fqdn": target.address,
                        "ip": device["attrs"]["device.address"],
