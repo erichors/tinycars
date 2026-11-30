@@ -3,15 +3,36 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let token = sessionStorage.getItem('tc_admin') || '';
 let busy = false; // pause polling while the user is dragging a slider / editing
+const pendingPatterns = new Map();
+let refreshVersion = 0;
+let latestState;
 
 async function call(path, method = 'GET', body) {
   const r = await fetch('/api/admin' + path, { method, headers: { 'content-type': 'application/json', 'x-admin-token': token }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401) { sessionStorage.removeItem('tc_admin'); showGate('Wrong token.'); throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Request failed (${r.status})`);
   return r.json();
 }
 function showGate(msg) { $('#gate').classList.remove('hide'); $('#app').classList.add('hide'); $('#gateMsg').textContent = msg || ''; }
+function showPatternState(name, on, status = '') {
+  const sw = document.querySelector(`[data-toggle="${name}"]`);
+  if (!sw) return;
+  sw.classList.toggle('on', on);
+  sw.disabled = status === 'saving';
+  sw.setAttribute('aria-pressed', String(on));
+  sw.setAttribute('aria-busy', String(status === 'saving'));
+  const label = sw.closest('.pat').querySelector('.pattern-status');
+  label.textContent = status === 'saving' ? `${on ? 'On' : 'Off'} · saving…` : status === 'error' ? 'Could not save' : on ? 'On' : 'Off';
+  label.className = `pattern-status ${status === 'error' ? 'error' : on ? 'enabled' : ''}`;
+}
+function showAiStatus(s) {
+  const guardrail = pendingPatterns.get('ai_prompt_guardrail');
+  const guardrailOn = guardrail ? guardrail.on : !!s.flags.ai_prompt_guardrail?.on;
+  $('#aiState').textContent = `AI matcher configured: ${s.ai?.provider === 'bedrock' ? 'Amazon Bedrock' : 'keyword fallback'} · Prompt-attack pattern ${guardrailOn ? 'on (matching may fall back)' : 'off'}`;
+}
 
 function render(s) {
+  latestState = s;
   $('#health').innerHTML = Object.entries(s.health).map(([k, v]) => `<span class="badge"><span class="dot ${v ? 'up' : ''}"></span>${esc(k)}</span>`).join(' ');
   if (!busy) {
     $('#rpm').value = s.load.rpm; $('#web').value = s.load.web_pct;
@@ -31,18 +52,24 @@ function render(s) {
     $('#randomState').style.color = 'var(--dim)';
   }
 
-  if (!document.activeElement || !document.activeElement.closest('#patterns')) {
+  const editingPattern = document.activeElement && document.activeElement.closest('#patterns');
+  if (!editingPattern || $('#patterns').querySelectorAll('.pat').length !== s.patterns.length) {
     let html = '', group = '';
     for (const p of s.patterns) {
       if (p.group !== group) { group = p.group; html += `<div class="grp">${esc(group.toUpperCase())}</div>`; }
       const f = s.flags[p.name] || { on: false, level: 2, store: 'boston' };
       const storeSel = p.store ? `<select data-store="${p.name}">${s.stores.map((st) => `<option ${st === f.store ? 'selected' : ''}>${st}</option>`).join('')}</select>` : '';
-      html += `<div class="pat"><button class="sw ${f.on ? 'on' : ''}" data-toggle="${p.name}" aria-label="toggle ${esc(p.label)}"></button>
-        <div><b>${esc(p.label)}</b> <span class="badge">${esc(p.service)}</span><small>${esc(p.description)}</small></div>
+      html += `<div class="pat"><button class="sw" data-toggle="${p.name}" aria-label="toggle ${esc(p.label)}" type="button"></button>
+        <div><b>${esc(p.label)}</b> <span class="badge">${esc(p.service)}</span> <span class="pattern-status"></span><small>${esc(p.description)}</small></div>
         <select data-level="${p.name}" title="level">${[1, 2, 3, 4, 5].map((n) => `<option ${n === Number(f.level) ? 'selected' : ''} value="${n}">lvl ${n}</option>`).join('')}</select>${storeSel || '<span></span>'}</div>`;
     }
     $('#patterns').innerHTML = html;
   }
+  for (const p of s.patterns) {
+    const pending = pendingPatterns.get(p.name);
+    showPatternState(p.name, pending ? pending.on : !!s.flags[p.name]?.on, pending ? 'saving' : '');
+  }
+  showAiStatus(s);
   $('#events').innerHTML = s.events.map((e) => {
     const kind = (e.event || '').includes('ENABLED') ? 'ENABLED' : (e.event || '').includes('DISABLED') ? 'DISABLED' : '';
     const bits = [e.pattern, e.level ? 'lvl ' + e.level : '', e.store, e.rpm != null ? e.rpm + '/min' : ''].filter(Boolean).join(' ');
@@ -50,13 +77,31 @@ function render(s) {
   }).join('') || '<div>no events yet</div>';
 }
 
-async function refresh() { try { render(await call('/state')); } catch (e) { /* gate shown on 401 */ } }
+async function refresh() {
+  const version = ++refreshVersion;
+  try { const state = await call('/state'); if (version === refreshVersion) render(state); }
+  catch (e) { /* gate shown on 401 */ }
+}
 
 async function setPattern(name, on) {
+  if (pendingPatterns.has(name)) return;
   const level = Number(document.querySelector(`[data-level="${name}"]`).value);
   const storeEl = document.querySelector(`[data-store="${name}"]`);
-  await call('/flags/' + name, 'PUT', { on, level, store: storeEl ? storeEl.value : undefined });
-  refresh();
+  const previous = document.querySelector(`[data-toggle="${name}"]`).classList.contains('on');
+  $('#patternError').textContent = '';
+  pendingPatterns.set(name, { on });
+  showPatternState(name, on, 'saving');
+  if (name === 'ai_prompt_guardrail' && latestState) showAiStatus(latestState);
+  try {
+    await call('/flags/' + name, 'PUT', { on, level, store: storeEl ? storeEl.value : undefined });
+    pendingPatterns.delete(name);
+    await refresh();
+  } catch (e) {
+    pendingPatterns.delete(name);
+    showPatternState(name, previous, 'error');
+    $('#patternError').textContent = `${name}: ${e.message}`;
+    if (name === 'ai_prompt_guardrail' && latestState) showAiStatus(latestState);
+  }
 }
 
 document.addEventListener('click', async (e) => {

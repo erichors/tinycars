@@ -285,7 +285,8 @@ app.get('/api/admin/state', auth, async (req, res) => {
   const events = (await redis.lRange('tc:events', 0, 19)).map((s) => JSON.parse(s));
   const [catalog, cart, inventory] = await Promise.all([ping(URLS.catalog), ping(URLS.cart), ping(URLS.inventory)]);
   res.json({ patterns: PATTERNS, flags, load: await readLoad(), randomDay: randomDayStatus(await readRandomDay()),
-    events, health: { catalog, 'cart-checkout': cart, inventory, storefront: true }, stores: STORES });
+    events, health: { catalog, 'cart-checkout': cart, inventory, storefront: true }, stores: STORES,
+    ai: { provider: process.env.AI_MATCHER_PROVIDER || 'keyword' } });
 });
 
 app.put('/api/admin/flags/:name', auth, async (req, res) => {

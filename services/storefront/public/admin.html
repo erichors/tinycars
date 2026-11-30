@@ -26,6 +26,7 @@
     .pat{display:grid;grid-template-columns:auto 1fr auto auto;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
     .pat:first-of-type{border-top:0}
     .pat b{color:var(--txt)}.pat small{display:block;color:var(--dim)}
+    .pattern-status{font-size:11px;color:var(--dim);font-weight:700}.pattern-status.enabled{color:var(--bad)}.pattern-status.error,#patternError{color:var(--bad)}
     .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
     .sw{position:relative;width:44px;height:24px;background:#2a3142;border-radius:999px;cursor:pointer;border:0;padding:0}
     .sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#8a94a7;transition:.15s}
@@ -55,7 +56,7 @@
           <label>web vs in-store <input id="web" type="range" min="0" max="100" step="5"> <b id="webV"></b>% web</label>
           <span id="lState" class="badge"></span></div>
       </section>
-      <section><h2>Problem patterns</h2><div id="patterns"></div>
+      <section><h2>Problem patterns</h2><p id="aiState" class="badge" style="display:inline-block;margin:0 0 12px"></p><div id="patternError" role="alert"></div><div id="patterns"></div>
         <div class="row" style="margin-top:12px"><button class="primary" id="randomDay">Random problems — 24 hours</button>
           <button id="randomStop">Stop random schedule</button><span id="randomState" class="badge"></span></div>
         <div class="row" style="margin-top:12px"><button class="danger" id="reset">All patterns off</button>
