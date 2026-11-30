@@ -19,6 +19,7 @@
     h2{margin:0 0 12px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
     button,select,input{font:inherit;background:#0b0f16;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
     button{cursor:pointer}button:hover{border-color:var(--acc)}
+    button:disabled{cursor:default;opacity:.55}button.selected{border-color:var(--ok);color:var(--ok);background:#163224}
     button.primary{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
     button.danger{border-color:var(--bad);color:var(--bad)}
     .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
@@ -27,6 +28,7 @@
     .pat:first-of-type{border-top:0}
     .pat b{color:var(--txt)}.pat small{display:block;color:var(--dim)}
     .pattern-status{font-size:11px;color:var(--dim);font-weight:700}.pattern-status.enabled{color:var(--bad)}.pattern-status.error,#patternError{color:var(--bad)}
+    #loadFeedback{color:var(--ok)}#loadFeedback.error{color:var(--bad)}
     .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
     .sw{position:relative;width:44px;height:24px;background:#2a3142;border-radius:999px;cursor:pointer;border:0;padding:0}
     .sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#8a94a7;transition:.15s}
@@ -54,7 +56,7 @@
         </div>
         <div class="row"><label>sessions/min <input id="rpm" type="range" min="0" max="300" step="2"> <b id="rpmV"></b></label>
           <label>web vs in-store <input id="web" type="range" min="0" max="100" step="5"> <b id="webV"></b>% web</label>
-          <span id="lState" class="badge"></span></div>
+          <span id="lState" class="badge" role="status"></span><span id="loadFeedback" role="status"></span></div>
       </section>
       <section><h2>Problem patterns</h2><p id="aiState" class="badge" style="display:inline-block;margin:0 0 12px"></p><div id="patternError" role="alert"></div><div id="patterns"></div>
         <div class="row" style="margin-top:12px"><button class="primary" id="randomDay">Random problems — 24 hours</button>

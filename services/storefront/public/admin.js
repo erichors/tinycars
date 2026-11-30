@@ -6,6 +6,7 @@ let busy = false; // pause polling while the user is dragging a slider / editing
 const pendingPatterns = new Map();
 let refreshVersion = 0;
 let latestState;
+let pendingLoad = null;
 
 async function call(path, method = 'GET', body) {
   const r = await fetch('/api/admin' + path, { method, headers: { 'content-type': 'application/json', 'x-admin-token': token }, body: body ? JSON.stringify(body) : undefined });
@@ -30,16 +31,31 @@ function showAiStatus(s) {
   const guardrailOn = guardrail ? guardrail.on : !!s.flags.ai_prompt_guardrail?.on;
   $('#aiState').textContent = `AI matcher configured: ${s.ai?.provider === 'bedrock' ? 'Amazon Bedrock' : 'keyword fallback'} · Prompt-attack pattern ${guardrailOn ? 'on (matching may fall back)' : 'off'}`;
 }
+function renderLoad(load) {
+  if (!busy) {
+    $('#rpm').value = load.rpm;
+    $('#web').value = load.web_pct;
+  }
+  $('#rpmV').textContent = $('#rpm').value;
+  $('#webV').textContent = $('#web').value;
+  $('#lState').textContent = load.running ? `RUNNING · ${load.rpm}/min${load.rpm === 0 ? ' (idle)' : ''}` : 'STOPPED';
+  $('#lState').style.color = load.running ? 'var(--ok)' : 'var(--warn)';
+  $('#lStart').disabled = !!pendingLoad || load.running;
+  $('#lStop').disabled = !!pendingLoad || !load.running;
+  $('#rpm').disabled = !!pendingLoad;
+  $('#web').disabled = !!pendingLoad;
+  for (const button of document.querySelectorAll('[data-rpm]')) {
+    button.disabled = !!pendingLoad;
+    const selected = load.running && Number(button.dataset.rpm) === load.rpm;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+}
 
 function render(s) {
   latestState = s;
   $('#health').innerHTML = Object.entries(s.health).map(([k, v]) => `<span class="badge"><span class="dot ${v ? 'up' : ''}"></span>${esc(k)}</span>`).join(' ');
-  if (!busy) {
-    $('#rpm').value = s.load.rpm; $('#web').value = s.load.web_pct;
-  }
-  $('#rpmV').textContent = $('#rpm').value; $('#webV').textContent = $('#web').value;
-  $('#lState').textContent = s.load.running ? 'RUNNING' : 'STOPPED';
-  $('#lState').style.color = s.load.running ? 'var(--ok)' : 'var(--warn)';
+  renderLoad(pendingLoad || s.load);
   const day = s.randomDay || { running: false, completed: 0, total: 0 };
   $('#randomDay').disabled = day.running;
   $('#randomStop').disabled = !day.running;
@@ -103,13 +119,34 @@ async function setPattern(name, on) {
     if (name === 'ai_prompt_guardrail' && latestState) showAiStatus(latestState);
   }
 }
+async function setLoad(change) {
+  if (pendingLoad || !latestState) return;
+  const previous = latestState.load;
+  pendingLoad = { ...previous, ...change };
+  $('#loadFeedback').textContent = 'Saving load settings…';
+  $('#loadFeedback').classList.remove('error');
+  renderLoad(pendingLoad);
+  try {
+    const saved = await call('/load', 'PUT', change);
+    pendingLoad = null;
+    latestState.load = saved;
+    renderLoad(saved);
+    $('#loadFeedback').textContent = 'Applied to load generator';
+    await refresh();
+  } catch (e) {
+    pendingLoad = null;
+    renderLoad(previous);
+    $('#loadFeedback').textContent = `Could not save: ${e.message}`;
+    $('#loadFeedback').classList.add('error');
+  }
+}
 
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-toggle]');
   if (t) setPattern(t.dataset.toggle, !t.classList.contains('on'));
-  if (e.target.id === 'lStart') { await call('/load', 'PUT', { running: true }); refresh(); }
-  if (e.target.id === 'lStop') { await call('/load', 'PUT', { running: false }); refresh(); }
-  if (e.target.dataset && e.target.dataset.rpm) { await call('/load', 'PUT', { running: true, rpm: Number(e.target.dataset.rpm) }); refresh(); }
+  if (e.target.id === 'lStart') setLoad({ running: true });
+  if (e.target.id === 'lStop') setLoad({ running: false });
+  if (e.target.dataset && e.target.dataset.rpm) setLoad({ running: true, rpm: Number(e.target.dataset.rpm) });
   if (e.target.id === 'randomDay') { await call('/random-day/start', 'POST'); refresh(); }
   if (e.target.id === 'randomStop') { await call('/random-day/stop', 'POST'); refresh(); }
   if (e.target.id === 'reset') { await call('/reset', 'POST'); refresh(); }
@@ -122,7 +159,7 @@ document.addEventListener('change', (e) => {
   }
   if (e.target.id === 'rpm' || e.target.id === 'web') {
     busy = false;
-    call('/load', 'PUT', { rpm: Number($('#rpm').value), web_pct: Number($('#web').value) }).then(refresh);
+    setLoad({ rpm: Number($('#rpm').value), web_pct: Number($('#web').value) });
   }
 });
 document.addEventListener('input', (e) => {
