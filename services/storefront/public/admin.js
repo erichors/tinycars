@@ -29,7 +29,7 @@ function showPatternState(name, on, status = '') {
 function showAiStatus(s) {
   const guardrail = pendingPatterns.get('ai_prompt_guardrail');
   const guardrailOn = guardrail ? guardrail.on : !!s.flags.ai_prompt_guardrail?.on;
-  $('#aiState').textContent = `AI matcher configured: ${s.ai?.provider === 'bedrock' ? 'Amazon Bedrock' : 'keyword fallback'} · Prompt-attack pattern ${guardrailOn ? 'on (matching may fall back)' : 'off'}`;
+  $('#aiState').textContent = `AI matcher configured: ${s.ai?.provider === 'bedrock' ? 'Amazon Bedrock' : 'keyword fallback'} · Prompt-attack pattern ${guardrailOn ? 'on (about 1 in 10 synthetic AI matches)' : 'off'}`;
 }
 function renderLoad(load) {
   if (!busy) {

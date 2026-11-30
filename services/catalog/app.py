@@ -209,8 +209,16 @@ def customer_orders(email: str, limit: int = Query(50, le=200)):
 
 
 # ---------------------------------------------------------------- "Find my car" (AI matcher)
+PROMPT_ATTACK_SAMPLE_RATE = 0.10
+
+
+def select_prompt_attack(level: int, synthetic: bool) -> bool:
+    """Sample load-generator matcher calls only while the pattern is enabled."""
+    return level > 0 and synthetic and random.random() < PROMPT_ATTACK_SAMPLE_RATE
+
+
 @app.post("/match")
-def find_my_car(body: dict = Body(...)):
+def find_my_car(request: Request, body: dict = Body(...)):
     text = str(body.get("text", "")).strip()
     scenario = matcher.prompt_scenario(str(body.get("scenario", "personality")))
     if len(text) < 3:
@@ -219,19 +227,22 @@ def find_my_car(body: dict = Body(...)):
         rows = [clean(r) for r in conn.execute(f"SELECT {COLS} FROM products ORDER BY sku").fetchall()]
     levels = {name: flag_level(name) for name in
               ("ai_matcher_slowdown", "ai_hallucination", "ai_prompt_guardrail")}
+    synthetic = request.headers.get("x-load-source") == "loadgen"
+    prompt_attack_selected = select_prompt_attack(levels["ai_prompt_guardrail"], synthetic)
     for name, level in levels.items():
-        if level:
+        if level and (name != "ai_prompt_guardrail" or prompt_attack_selected):
             event("problem pattern active", logging.WARNING, pattern=name, pattern_level=level)
     res = matcher.match(text, rows, slowdown_level=levels["ai_matcher_slowdown"],
                         hallucination_level=levels["ai_hallucination"],
-                        guardrail_level=levels["ai_prompt_guardrail"], scenario=scenario)
+                        guardrail_level=levels["ai_prompt_guardrail"] if prompt_attack_selected else 0, scenario=scenario)
     product = next(p for p in rows if p["sku"] == res["sku"])
     # never log the shopper's text itself, only its size
     event("ai match", logging.WARNING if res.get("fallback") else logging.INFO, event_type="ai.match", provider=res["provider"],
           model=res["model"], fallback=res["fallback"], error=res.get("error"), latency_ms=res["latency_ms"], text_chars=len(text),
           input_tokens=res.get("input_tokens"), output_tokens=res.get("output_tokens"), sku=res["sku"],
           finish_reason=res.get("finish_reason"), ai_quality_issue=res.get("ai_quality_issue"),
-          prompt_scenario=res.get("prompt_scenario"),
+          prompt_scenario=res.get("prompt_scenario"), synthetic_request=synthetic,
+          prompt_attack_selected=prompt_attack_selected,
           guardrail_triggered=res.get("guardrail_triggered", False), guardrail_name=res.get("guardrail_name"),
           guardrail_action=res.get("guardrail_action"))
     return {"product": product, "reason": res["reason"], "provider": res["provider"], "model": res["model"],

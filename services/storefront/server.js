@@ -33,7 +33,7 @@ const PATTERNS = [
   { name: 'inventory_slow_query', group: 'Postgres', service: 'inventory', label: 'Slow / long-running query', description: 'inventory runs a sequential-scan query with an artificial sleep against Postgres.' },
   { name: 'ai_matcher_slowdown', group: 'AI', service: 'catalog', label: 'AI matcher slowdown / throttling', description: '"Find my car" model calls slow down (0.8 s x level); from level 3 they are throttled and the keyword fallback answers.' },
   { name: 'ai_hallucination', group: 'AI', service: 'catalog', label: 'AI hallucinated product', description: 'Poisons the model context with a phantom TC-999 product. The authoritative catalog allowlist blocks it and serves a safe fallback.' },
-  { name: 'ai_prompt_guardrail', group: 'AI', service: 'catalog', label: 'AI prompt-attack guardrail', description: 'Adds a synthetic prompt-injection attempt. Amazon Bedrock Guardrails blocks it and TinyCars serves a safe fallback.' },
+  { name: 'ai_prompt_guardrail', group: 'AI', service: 'catalog', label: 'AI prompt-attack guardrail', description: 'Adds a prompt-injection attempt to about 1 in 10 synthetic AI matches. Other matches and shopper requests stay normal.' },
   { name: 'network_pos_link_down', group: 'Network', service: 'boston-pos-02', label: 'Boston POS wired link down', description: 'The Boston POS wired interface goes down while Wi-Fi backup stays up; SNMP ifOperStatus changes to down.' },
   { name: 'network_wan_congestion', group: 'Network', service: 'chicago-firewall-01', label: 'Chicago WAN congestion', description: 'The Chicago firewall WAN shows rising discards and errors, higher traffic, and CPU pressure.' },
   { name: 'network_wifi_interference', group: 'Network', service: 'london-ap-01', label: 'London operations Wi-Fi interference', description: 'The London AP and a handheld report increasing wireless errors and discards.' },
@@ -84,6 +84,7 @@ app.get('/healthz', (req, res) => res.json({ status: 'ok' }));
 async function forward(req, res, base, suffix, passAdmin = false) {
   const opts = { method: req.method, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000) };
   if (passAdmin) opts.headers['x-admin-token'] = req.get('x-admin-token');
+  if (req.path === '/api/catalog/match' && req.get('x-load-source') === 'loadgen') opts.headers['x-load-source'] = 'loadgen';
   if (!['GET', 'HEAD', 'DELETE'].includes(req.method)) opts.body = JSON.stringify(req.body || {});
   try {
     const r = await fetch(base + suffix, opts);

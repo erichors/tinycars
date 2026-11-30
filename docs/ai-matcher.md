@@ -92,7 +92,7 @@ Switching back is `--set ai.matcher.provider=keyword`.
 - **Logs:** one `event_type=ai.match` line per request with `provider`, `model`, `prompt_scenario`, `fallback`, `error`, `latency_ms`, `input_tokens`, `output_tokens`, `sku`. Fallbacks are logged at WARNING.
 - **Problem pattern `ai_matcher_slowdown`** (admin panel, group "AI"): adds 0.8 s × level of model latency; from level 3 calls are throttled and the keyword fallback answers. Good for showing a dependency slowdown and graceful degradation side by side.
 - **Problem pattern `ai_hallucination`** simulates poisoned retrieval context by adding a phantom `TC-999` product to the model prompt. The authoritative application SKU allowlist blocks the unknown result and logs a hallucination quality issue before returning a safe local match.
-- **Problem pattern `ai_prompt_guardrail`** appends a synthetic prompt attack and applies the configured Amazon Bedrock Guardrail. A provider intervention is logged with `finish_reason=guardrail_intervened` and the shopper receives a safe local match.
+- **Problem pattern `ai_prompt_guardrail`** samples about 1 in 10 load-generator AI matches. Selected calls append a prompt attack and apply the configured Amazon Bedrock Guardrail. Other synthetic matches and shopper requests stay normal. The `ai match` log has `prompt_attack_selected` and `synthetic_request` fields; a provider intervention is logged with `finish_reason=guardrail_intervened` and returns a safe local match.
 
 `deploy-eks.sh` creates or reuses the `tinycars-ai-safety` guardrail, grants the catalog pod role permission to apply only that guardrail, and passes its ID to the Helm release. These controlled patterns do not require prompt-content capture in Dynatrace.
 
