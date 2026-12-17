@@ -1,0 +1,68 @@
+name: Predeployment review (no AWS deployment)
+on:
+  push:
+    branches: [review/predeploy-2026-12-17]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  static-and-unit:
+    name: Python, JavaScript, shell, and offline unit checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax checks
+        run: |
+          python -m compileall -q services store-agent
+          bash -n deploy-eks.sh deploy/build-push.sh run-local.sh store-agent/install.sh
+          node --check services/storefront/server.js
+          node --check services/storefront/public/admin.js
+          node --check services/storefront/public/app.js
+          node --check services/storefront/public/operations.js
+      - name: Install test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check 'boto3>=1.35,<2' 'redis>=5.2,<6'
+      - name: Network device simulation tests
+        working-directory: services/network-sim
+        run: python -m unittest -v test_start.py
+      - name: Network poller and topology tests
+        working-directory: services/network-poller
+        run: python -m unittest -v test_poller.py
+      - name: Store hours and daylight saving tests
+        working-directory: services/loadgen
+        run: python -m unittest -v test_store_hours.py
+      - name: AI matcher and guardrail fallback tests (mocked Bedrock)
+        run: python services/catalog/tests/test_matcher.py
+  helm:
+    name: Helm render and chart lint (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Helm lint
+        run: helm lint deploy/helm/tinycars
+      - name: Helm default chart templates
+        run: helm template tinycars deploy/helm/tinycars --namespace tinycars > /tmp/default.yaml
+      - name: Helm collection modes
+        run: |
+          for mode in bindplane otel dynatrace; do
+            helm template tinycars deploy/helm/tinycars --namespace tinycars -f "deploy/helm/tinycars/values-${mode}.yaml" > "/tmp/${mode}.yaml"
+          done
+      - name: Helm 27-device SNMP and network poller configuration
+        run: |
+          helm template tinycars deploy/helm/tinycars --namespace tinycars \
+            --set networkSimulator.enabled=true \
+            --set networkPoller.enabled=true \
+            --set services.storefront.serviceType=ClusterIP > /tmp/networklab.yaml
+          test "$(grep -c 'name: network-simulator-' /tmp/networklab.yaml)" -ge 27
